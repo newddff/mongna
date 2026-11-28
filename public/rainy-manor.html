@@ -42,7 +42,10 @@ fieldset{min-width:0;margin:8px 0;padding:8px 12px;border:1px solid #746d61;bord
 <label><input type="checkbox" name="testimony" value="lawyer"> 최 변호사 · 정전 직후 약 10분</label>
 <label><input type="checkbox" name="testimony" value="madam"> 서 여사 · 전기가 돌아오기 직전</label>
 </fieldset><button class="primary">선택한 증언 제시</button><p id="alibi-response" role="status"></p></form>
-<div id="clock-cross"></div><div id="investor-cross"></div><div id="archive-cross"></div>
+<div id="clock-cross"></div><form id="clock-notebook" hidden><fieldset><legend id="clock-prompt">사건 노트 · 두 기록을 어떻게 분류할까?</legend>
+<label>서재 시계는 오늘 20분 느렸다 <select id="clock-fact" required><option value="">분류 선택</option><option>확인된 사실</option><option>집사의 주장</option></select></label>
+<label>20:10에 한태규는 살아 있었다 <select id="alive-fact" required><option value="">분류 선택</option><option>확인된 사실</option><option>집사의 주장</option></select></label>
+</fieldset><button class="primary">노트에 기록</button><p role="status" id="clock-feedback"></p></form><div id="investor-cross"></div><div id="archive-cross"></div>
 <p id="response" role="status" tabindex="-1"></p></section>
 <section id="deduction" hidden aria-labelledby="deduction-title">
 <h2 id="deduction-title">최종 추리</h2>
@@ -72,7 +75,7 @@ const rooms = {
       '윤 집사의 퇴실 진술에 쓰인 태엽시계. 표시 시각은 19:50.'],
     ['report','서재 탁자의 검시 소견서','서재 탁자에 검시 소견서가 놓여 있다.', '둥근 모서리와 푸른 금속 흔적이라. 수장고에서 비슷한 게 있었는지 보자.', 'archive-refuted',
       '사인은 뒤통수에 받은 충격. 소견서에는 둥근 모서리와 푸른 금속 흔적이 기록되어 있다. 사망 시각은 저녁 8시 전후로 폭넓게 추정된다.'],
-    ['receipt','책상 서랍의 수리 영수증','사흘 전 영수증이다. ‘서재 괘종 20분 지연. 부품 대기 중.’', '사흘 전에도 스무 분 느렸네. 오늘도 그랬는지 비교해 보자.'],
+    ['receipt','책상 서랍의 수리 영수증','잠기지 않은 서랍에 ‘수장고’ 꼬리표가 달린 한태규의 열쇠와 사흘 전 영수증이 있다. ‘서재 괘종 20분 지연. 부품 대기 중.’', '사흘 전에도 스무 분 느렸네. 오늘도 그랬는지 비교해 보자.'],
     ['recording','책장 녹화 기록','시설 카메라의 기록이다. 배터리로 전환된 뒤에도 시각과 영상이 연속으로 남아 있다.', '불이 돌아온 순간이 찍혔네. 화면에 나온 두 시각을 비교해 보자.', 'clock-source',
       '복구 기록과 일치하는 카메라 시각은 20:30. 같은 화면의 서재 괘종시계는 20:10. 영상에서 괘종시계는 정전 중에도 계속 작동한다.'],
   ],
@@ -245,7 +248,7 @@ function renderQuestions() {
         return;
       }
       ask('archive-open','윤 집사','여벌 열쇠와 자물쇠',
-        '여벌 열쇠는 제가 가지고 있습니다. 오늘 그 자물쇠에 처음 손댄 건 시신을 발견한 뒤였습니다.',
+        '수장고 열쇠는 두 개입니다. 하나는 제게 있고 다른 하나는 어르신 서랍에 있습니다. 오늘 그 자물쇠에 처음 손댄 건 시신을 발견한 뒤였습니다.',
         '여벌 열쇠는 윤 집사가 갖고 있다. 윤 집사는 발견 후에 처음 자물쇠를 만졌다고 주장했다.', false);
     }));
   }
@@ -269,9 +272,7 @@ function renderQuestions() {
   }
   if (flags.has('denial') && flags.has('butler') && flags.has('alibi')) unlockPoll(1);
   renderComparisons();
-  if (el('deduction').hidden && ['archive-refuted','last-alive','found-scene','cloth','fragment','report','case'].every(id => flags.has(id))) {
-    reviseNote('time-window','범행 가능 시간대 · 20:00~20:30 무렵',
-      '최 변호사의 정전 무렵 대화와 서 여사의 복구 직후 현장 확인이 근거다.');
+  if (el('deduction').hidden && ['clock-reviewed','archive-refuted','last-alive','found-scene','cloth','fragment','report','case'].every(id => flags.has(id))) {
     flags.add('archive-checked');
     el('chapter').textContent = '3장 · 최종 추리';
     el('deduction').hidden = false;
@@ -346,20 +347,40 @@ function showComparison(containerId, prompt, ids, check, type = 'checkbox') {
   });
   container.append(form);
 }
+el('clock-notebook').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.hidden) return;
+  const clock = el('clock-fact').value;
+  const alive = el('alive-fact').value;
+  const review = flags.has('archive-refuted');
+  if (review && (clock !== '확인된 사실' || alive !== '집사의 주장')) {
+    el('clock-feedback').textContent = '녹화에서 직접 확인할 수 있는 건 어느 쪽일까?';
+    return;
+  }
+  const write = review ? reviseNote : record;
+  write('clock-checked','서재 시계 · ' + clock,'오늘 20분 느렸다.', false);
+  write('butler-time','20:10 생존 · ' + alive,'윤 집사가 서재에서 차를 올렸다고 말한 시각.', false);
+  write('time-window','범행 가능 시간대 · 검토 중',alive === '집사의 주장' ? '생존 시각을 뒷받침하는 기록을 더 살펴본다.' : '내 잠정 판단은 20:10~20:30 무렵이다.', false);
+  flags.add(review ? 'clock-reviewed' : 'clock-checked');
+  form.hidden = true;
+  el('clock-feedback').textContent = '';
+  el('response').textContent = review ? '사건 노트를 다시 확인했다.' : '현재 판단을 사건 노트에 적었다.';
+  renderQuestions();
+  el('response').focus();
+});
 function renderComparisons() {
   const clockEvidence = ['clock','recording'];
-  if (flags.has('receipt') && flags.has('hall-clock') && clockEvidence.every(id => flags.has(id)) && !flags.has('clock-checked')) {
+  if (flags.has('receipt') && flags.has('hall-clock') && clockEvidence.every(id => flags.has(id)) && !flags.has('clock-measured')) {
     showComparison('clock-cross', '오늘 서재 시계가 얼마나 느렸는지 보여주는 증거는?', ['hall-clock','receipt','recording'], selected => {
       if (selected.length !== 2 || !selected.includes('receipt') || !selected.includes('recording')) {
         return '몽나 · 예전 오차가 적힌 기록이 하나 있어. 오늘 서로 다른 두 시각이 같은 화면에 찍힌 기록도 같이 보자.';
       }
-      flags.add('clock-checked');
+      flags.add('clock-measured');
       speak('윤 집사', '삼십 분에 불이 들어왔는데 저 시계는 십 분이었군요. 제가 읽은 일곱 시 오십 분은 실제로 여덟 시 십 분쯤이었겠지요.');
-      record('clock-checked','서재 시계 보정','정전 중에도 서재 시계는 계속 움직였고 복구 시점에 20분 느렸다.', false);
-      record('butler-time','집사의 생존 진술 · 20:10 무렵','시계 오차를 보정하면 집사가 한태규와 마지막으로 대화했다고 주장한 때는 20:10 무렵이다.', false);
-      record('time-window','잠정 범위 · 20:10~20:30','윤 집사의 생존 진술이 맞다고 가정한 범위다.', false);
-      el('response').textContent = '몽나 · 집사님 말대로라면 8시 10분까지 살아 계셨네. 그 뒤에 누가 어디에 있었는지 다시 물어보자.';
+      el('response').textContent = '몽나 · 잠깐, 적어 둘게요.';
       el('clock-cross').replaceChildren();
+      el('clock-notebook').hidden = false;
       renderQuestions();
       return '';
     });
@@ -384,12 +405,10 @@ function renderComparisons() {
       speak('윤 집사', '…그때는 문이 잠겼는지 확인만 했습니다. 그게 전부입니다.');
       reviseNote('archive-open','집사의 자물쇠 진술 · 반박됨',
         '최 변호사가 복구 약 10분 전인 20:20 무렵 집사가 자물쇠를 만지는 모습을 봤으며 집사도 인정했다.');
-      reviseNote('butler-time','집사의 생존 진술 · 확인되지 않음',
-        '보정값은 20:10이다. 그때 피해자와 대화했다는 집사의 말은 별도로 확인되지 않았다.');
-      reviseNote('time-window','범행 가능 시간대 · 재검토',
-        '20:10은 집사의 말에 기대고 있었다. 정전 무렵과 복구 직후를 직접 본 사람들의 진술을 모아야 한다.');
+      el('clock-prompt').textContent = '사건 노트 재검토 · 앞서 적은 두 기록을 유지하거나 수정하세요.';
+      el('clock-notebook').hidden = false;
       el('archive-cross').replaceChildren();
-      el('response').textContent = '몽나 · 첫 진술부터 다시 봐야겠어. 8시 10분까지 살아 있었다는 것도 집사님 말이었잖아. 서재와 세탁 바구니를 다시 살펴보자.';
+      el('response').textContent = '몽나 · 아까 적어 둔 게 있는데…';
       renderQuestions();
       return '';
     }, 'radio');
@@ -477,6 +496,10 @@ function judgeDeduction(values) {
   if (entry[2]) {
     el('deduction-feedback').textContent = '몽나 · ' + entry[2];
     return;
+  }
+  if (deductionStep === 0) {
+    reviseNote('time-window','범행 가능 시간대 · 20:00~20:30 무렵',
+      '최 변호사의 정전 무렵 대화와 서 여사의 복구 직후 현장 확인이 근거다.');
   }
   if (deductionStep === 4) {
     const proof = '문진의 둥근 모서리에 닦인 흔적이 있다. 홈의 남은 혈흔 곁에 걸린 남색 실은 손수건 감침질의 끝과 이어진다.';
