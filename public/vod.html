@@ -778,18 +778,8 @@
     let page = 1;
     let keepFetching = true;
 
-    // 파이어베이스에 저장된 수동 VOD 번호들을 긁어옵니다.
-    let customVodIds = new Set();
-    try {
-      const snap = await getDocs(collection(db, 'custom_vods'));
-      snap.forEach(doc => { 
-        if (doc.data().vodId) {
-          customVodIds.add(String(doc.data().vodId)); 
-        }
-      });
-    } catch(e) { 
-      console.error("수동 리스트 로딩 에러:", e); 
-    }
+    const snap = await getDocs(collection(db, 'custom_vods'));
+    const excludedIds = new Set(snap.docs.map(doc => String(doc.data().vodId ?? '').trim()));
 
     while (keepFetching) {
       if (page > 1) {
@@ -806,29 +796,25 @@
 
       for (const r of data) {
         const tNo = String(r.title_no ?? r.titleNo ?? ''); 
-        if (!tNo) continue;
+        if (!tNo || excludedIds.has(tNo)) continue;
         
         const c = r.count || {};
         const grade = (r.ucc || {}).grade ?? r.grade ?? 0;
         const auth = r.authNo ?? r.auth_no ?? 101;
         
-        // 💡 수동 번호와 일치하면 19금, 구독전용 무적권한을 부여합니다.
-        const isForced = customVodIds.has(tNo);
-
         const item = { 
           titleNo: tNo, 
           regDate: r.reg_date ?? r.regDate, 
           basicCount: parseInt(c.read_cnt ?? c.readCnt ?? r.read_cnt ?? 0, 10) || 0, 
           count: c.vod_read_cnt ?? c.vodReadCnt ?? 0, 
-          isAgeLimited: isForced ? false : (Number(grade) !== 0),
-          isSubscriptionOnly: isForced ? false : (Number(auth) !== 101),
+          isAgeLimited: Number(grade) !== 0,
+          isSubscriptionOnly: Number(auth) !== 101,
           title: r.title_name ?? r.title ?? (r.ucc || {}).title ?? '제목없음', 
           thumb: (r.ucc || {}).thumb ?? r.thumb ?? '', 
           vodUrl: `https://vod.sooplive.com/player/${tNo}`, 
           isPerm: false, 
           autoDeleteDate: null, 
-          infoState: 'pending',
-          isCustomForced: isForced
+          infoState: 'pending'
         };
         
         if (new Date(item.regDate.replace(' ', 'T') + '+09:00') >= REG_DATE_CUTOFF) {
@@ -842,28 +828,7 @@
       if (page > 20) break;
     }
 
-    // 아예 목록에 나오지도 않는 유령 영상을 강제로 생성해서 띄웁니다.
-    customVodIds.forEach(id => {
-      if (!items.find(v => v.titleNo === id)) {
-        items.push({
-          titleNo: id, 
-          regDate: new Date().toISOString().replace('T', ' ').substring(0, 19),
-          basicCount: 0, 
-          count: 0,
-          isAgeLimited: false, 
-          isSubscriptionOnly: false,
-          title: '[강제 복구된 VOD] ' + id, 
-          thumb: 'https://stimg.afreecatv.com/LOGO/pi/pinktape8/pinktape8.jpg', 
-          vodUrl: `https://vod.sooplive.com/player/${id}`, 
-          isPerm: false, 
-          autoDeleteDate: null, 
-          infoState: 'pending',
-          isCustomForced: true
-        });
-      }
-    });
-
-    return items;
+    return { items, excludedIds };
   }
 
   async function fetchInfoBatch(vods){
@@ -977,10 +942,6 @@
         bgHtml = '<span class="tag del">삭제예정 (' + dWarn + ')</span>';
       }
 
-      if (v.isCustomForced) {
-        bgHtml += ' <span class="tag save" style="background:#a855f7; color:#fff;">강제복구됨</span>';
-      }
-
       let deltaHtml = '<span class="v-delta flat">-</span>';
       if (typeof v.viewDelta === 'number') {
         if (v.viewDelta > 0) {
@@ -1085,9 +1046,11 @@
     setStatus('데이터를 <b>자동 갱신 중</b>입니다...', true);
     
     try {
-      const freshVods = await fetchVods();
+      const { items: freshVods, excludedIds } = await fetchVods();
       const fMap = new Map(freshVods.map(v => [v.titleNo, v]));
       
+      store = store.filter(v => !excludedIds.has(v.titleNo));
+      for (const id of excludedIds) selectedManualVods.delete(id);
       store.forEach(v => {
         const f = fMap.get(v.titleNo); 
         if (f) { 
@@ -1124,7 +1087,7 @@
     
     try { 
       setStatus(`VOD 목록을 빠르게 가져오는 중...`, true); 
-      store = await fetchVods(); 
+      store = (await fetchVods()).items; 
       render(); 
       startRf(); 
       
