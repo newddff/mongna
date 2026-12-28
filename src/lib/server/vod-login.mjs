@@ -58,42 +58,53 @@ export async function countPasswords(db) {
   };
 }
 export const BACKUP='mongna_vod_backup';
-export async function passwordBatch({db,removeField},action,limit=10){
-  if(!['backup','move','restore','clear'].includes(action)) fail(400,'invalid');
-  const source=['backup','move'].includes(action)?db.collection(USERS).orderBy('password'):db.collection(BACKUP);
-  const docs=(await source.select().get()).docs;
-  let processed=0,skipped=0,unchanged=0;
-  for(const {id} of docs){
+// 문서 이름 순서로 한 번만 훑는다. after에 앞 응답의 next를 넣으면 이어서 처리한다.
+const validCursor = id => typeof id === 'string' && id.length > 0 && Buffer.byteLength(id) <= 1500 &&
+  !id.includes('/') && id !== '.' && id !== '..' && !/^__[\s\S]*__$/.test(id);
+export async function passwordBatch({db,removeField},action,after=null,limit=action==='clear'||action==='backup'?100:10){
+  if(!['backup','move','restore','clear'].includes(action)||(after!==null&&!validCursor(after))) fail(400,'invalid');
+  const fromUsers=action==='backup'||action==='move';
+  let source=db.collection(fromUsers?USERS:BACKUP).orderBy('__name__').limit(limit);
+  if(after!==null)source=source.startAfter(after);
+  const docs=(await source.get()).docs;
+  const run=({id})=>db.runTransaction(async tx=>{
     const user=db.collection(USERS).doc(id),copy=db.collection(BACKUP).doc(id),verifier=db.collection(LEGACY).doc(id);
-    const result=await db.runTransaction(async tx=>{
-      const b=(await tx.get(copy)).data();
-      if(action==='clear'){
-        if(!b)return 0;
-        tx.delete(copy);return 1;
-      }
-      const u=(await tx.get(user)).data();
-      if(!u||u.authUid)return -1;
-      if(action==='restore'){
-        if(!b||u.password!==undefined||typeof b.password!=='string'||!b.password)return -1;
-        const v=(await tx.get(verifier)).data();
-        if(v?.restored)return 0;
-        if(v&&!v.migrated)return -1;
-        const salt=randomBytes(16).toString('hex');
-        tx.set(verifier,{salt,digest:(await digest(b.password,salt)).toString('hex'),restored:true});
-        return 1;
-      }
-      if(typeof u.password!=='string'||!u.password||u.password.length>200||!validId(id))return -1;
-      if(action==='backup'){
-        if(b)return b.password===u.password?0:-1;
-        tx.set(copy,{password:u.password});return 1;
-      }
-      if(!b||b.password!==u.password||(await tx.get(verifier)).exists)return -1;
+    const b=(await tx.get(copy)).data();
+    if(action==='clear'){
+      if(!b)return 0;
+      tx.delete(copy);return 1;
+    }
+    const u=(await tx.get(user)).data();
+    if(!u)return -1;
+    if(action==='restore'){
+      if(u.authUid)return 0;                                          // Firebase 회원은 검증값을 쓰지 않는다
+      if(!b||u.password!==undefined||typeof b.password!=='string'||!b.password)return -1;
+      const v=(await tx.get(verifier)).data();
+      if(v?.restored)return 0;
+      if(v&&!v.migrated)return -1;
+      const salt=randomBytes(16).toString('hex');
+      tx.set(verifier,{salt,digest:(await digest(b.password,salt)).toString('hex'),restored:true});
+      return 1;
+    }
+    if(u.password===undefined)return 0;
+    if(typeof u.password!=='string'||!u.password||u.password.length>200||!validId(id))return -1;
+    if(action==='backup'){
+      if(b)return b.password===u.password?0:-1;
+      tx.set(copy,{password:u.password});return 1;
+    }
+    if(!b||b.password!==u.password)return -1;
+    if(!u.authUid){                                                   // Firebase 회원은 남은 비밀번호만 지운다
+      if((await tx.get(verifier)).exists)return -1;
       const salt=randomBytes(16).toString('hex');
       tx.set(verifier,{salt,digest:(await digest(b.password,salt)).toString('hex'),migrated:true});
-      tx.update(user,{password:removeField()});return 1;
-    });
-    if(result===1)processed++;else if(result<0)skipped++;else unchanged++;
-    if(processed>=limit)break;
+    }
+    tx.update(user,{password:removeField()});return 1;
+  });
+  const todo=docs.filter(d=>!fromUsers||d.data().password!==undefined),done=[];
+  for(let i=0;i<todo.length;i+=10){
+    if(action==='move'||action==='restore')for(const d of todo.slice(i,i+10))done.push(await run(d));
+    else done.push(...await Promise.all(todo.slice(i,i+10).map(run)));
   }
-  return {processed,skipped,unchanged};
+  const count=n=>done.filter(r=>r===n).length;
+  return {processed:count(1),skipped:count(-1),unchanged:count(0),next:docs.length===limit?docs[docs.length-1].id:null};
 }

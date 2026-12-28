@@ -21,9 +21,9 @@ export async function POST(request: Request) {
   const origin = request.headers.get('origin'), host = request.headers.get('host');
   if (!origin || !host || !URL.canParse(origin) || new URL(origin).host !== host) return send({}, 403);
   try {
-    const {action,confirm}=await request.json();
+    const {action,confirm,after=null}=await request.json();
     const labels: Record<string,string>={backup:'백업',move:'옮기기',restore:'검증값 복구',clear:'백업 삭제'};
     if(typeof action!=='string'||!Object.prototype.hasOwnProperty.call(labels,action)||confirm!==labels[action])return send({},400);
-    return send(await passwordBatch({db:getAdminFirestore(),removeField:()=>FieldValue.delete()},action));
-  } catch {return send({},500);}
+    return send(await passwordBatch({db:getAdminFirestore(),removeField:()=>FieldValue.delete()},action,after));
+  } catch (error: any) {return send({},error?.status===400?400:500);}
 }
