@@ -52,23 +52,48 @@ export async function countPasswords(db) {
   const text = docs.map(d => d.data()).filter(d => !d.authUid);
   return {
     exposed: docs.length,
+    backups: (await db.collection(BACKUP).count().get()).data().count,
     unusable: text.filter(d => typeof d.password !== 'string' || !d.password).length,
     moved: (await db.collection(LEGACY).get()).docs.length,
   };
 }
-export async function movePasswords({ db, removeField }, limit = 10) {
-  const docs = (await db.collection(USERS).orderBy('password').limit(limit).get()).docs;
-  for (const { id } of docs) {
-    const ref = db.collection(USERS).doc(id), legacyRef = db.collection(LEGACY).doc(id);
-    await db.runTransaction(async tx => {
-      const user = (await tx.get(ref)).data(), kept = (await tx.get(legacyRef)).data();
-      if (!user || user.password === undefined) return;
-      if (!user.authUid && !kept && typeof user.password === 'string') {
-        const salt = randomBytes(16).toString('hex');
-        tx.set(legacyRef, { salt, digest: (await digest(user.password, salt)).toString('hex') });
+export const BACKUP='mongna_vod_backup';
+export async function passwordBatch({db,removeField},action,limit=10){
+  if(!['backup','move','restore','clear'].includes(action)) fail(400,'invalid');
+  const source=['backup','move'].includes(action)?db.collection(USERS).orderBy('password'):db.collection(BACKUP);
+  const docs=(await source.select().get()).docs;
+  let processed=0,skipped=0,unchanged=0;
+  for(const {id} of docs){
+    const user=db.collection(USERS).doc(id),copy=db.collection(BACKUP).doc(id),verifier=db.collection(LEGACY).doc(id);
+    const result=await db.runTransaction(async tx=>{
+      const b=(await tx.get(copy)).data();
+      if(action==='clear'){
+        if(!b)return 0;
+        tx.delete(copy);return 1;
       }
-      tx.update(ref, { password: removeField() });
+      const u=(await tx.get(user)).data();
+      if(!u||u.authUid)return -1;
+      if(action==='restore'){
+        if(!b||u.password!==undefined||typeof b.password!=='string'||!b.password)return -1;
+        const v=(await tx.get(verifier)).data();
+        if(v?.restored)return 0;
+        if(v&&!v.migrated)return -1;
+        const salt=randomBytes(16).toString('hex');
+        tx.set(verifier,{salt,digest:(await digest(b.password,salt)).toString('hex'),restored:true});
+        return 1;
+      }
+      if(typeof u.password!=='string'||!u.password||u.password.length>200||!validId(id))return -1;
+      if(action==='backup'){
+        if(b)return b.password===u.password?0:-1;
+        tx.set(copy,{password:u.password});return 1;
+      }
+      if(!b||b.password!==u.password||(await tx.get(verifier)).exists)return -1;
+      const salt=randomBytes(16).toString('hex');
+      tx.set(verifier,{salt,digest:(await digest(b.password,salt)).toString('hex'),migrated:true});
+      tx.update(user,{password:removeField()});return 1;
     });
+    if(result===1)processed++;else if(result<0)skipped++;else unchanged++;
+    if(processed>=limit)break;
   }
-  return { moved: docs.length };
+  return {processed,skipped,unchanged};
 }
