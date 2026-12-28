@@ -607,6 +607,13 @@
     }
   });
 
+  async function checkLegacyPassword(id, pw) {
+    const res = await fetch('/api/vod/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, password: pw }) });
+    if (res.ok) return true;
+    alert(({ 401: "비밀번호가 일치하지 않습니다.", 429: "로그인을 너무 많이 시도했어요. 15분 뒤에 다시 해주세요." })[res.status] || "서버 오류가 발생했습니다.");
+    return false;
+  }
+
   async function processLogin(id, pw = null, isAutoLogin = false) {
     try {
       const userRef = doc(db, COL_USERS, id);
@@ -628,9 +635,8 @@
           return;
         }
       } else {
-        // 기존 회원: 강제 비밀번호 재설정 없이 기존 로그인 유지 (향후 별도 보안 이전 대상)
-        if (!isAutoLogin && userData.password !== pw) return alert("비밀번호가 일치하지 않습니다.");
-        if (typeof userData.password !== 'string') return;
+        // 기존 회원: 비밀번호는 서버가 확인합니다. 자동 로그인은 지금처럼 유지합니다.
+        if (!isAutoLogin && !(await checkLegacyPassword(id, pw))) return;
       }
 
       const dbStats = userData.stats || {};
@@ -1234,3 +1240,4 @@
 </script>
 <script src="/shared-nav.js" defer></script>\n</body>
 </html>
+
