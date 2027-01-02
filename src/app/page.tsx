@@ -10,6 +10,7 @@ import { MainNavLinks, UtilityNavLinks } from '../components/SiteNavigation';
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, onSnapshot } from "firebase/firestore";
 import { getMongnaAnniversaries } from '../utils/dday'; 
+import { INITIAL_LIVE_STATE, nextLiveState } from '../lib/live-status';
 
 export default function HomePage() {
   const { isAdmin, loginAdmin, logoutAdmin } = useAdminSession();
@@ -38,25 +39,23 @@ export default function HomePage() {
   const [inputIsLive, setInputIsLive] = useState(false);
   const [inputLinks, setInputLinks] = useState<any[]>([]);
 
-  const [autoIsLive, setAutoIsLive] = useState(false); 
-  const [liveThumb, setLiveThumb] = useState('');
+  const [autoLive, setAutoLive] = useState(INITIAL_LIVE_STATE);
+  const liveThumb = autoLive.thumbnail;
   const { isBirthdayToday, isDebutToday, debutDays } = getMongnaAnniversaries();
   
-  // 수동 켜기(homeData.isLive) 또는 자동 감지(autoIsLive) 중 하나라도 켜지면 방송중으로 표시
-  const currentlyLive = homeData.isLive || autoIsLive;
+  // 수동 켜기(homeData.isLive) 또는 자동 감지(autoLive) 중 하나라도 켜지면 방송중으로 표시
+  const currentlyLive = homeData.isLive || autoLive.live === true;
+  const liveUnknown = !currentlyLive && autoLive.live === null;
 
   useEffect(() => {
     let active = true;
     const checkLive = async () => {
+      let data: any = null;
       try {
-        const response = await fetch('/api/live');
-        if (!response.ok) return;
-        const data = await response.json();
-        if (active && typeof data.isLive === 'boolean') {
-          setAutoIsLive(data.isLive);
-          setLiveThumb(typeof data.thumbnail === 'string' ? data.thumbnail : '');
-        }
+        const response = await fetch('/api/live', { signal: AbortSignal.timeout(15000) });
+        if (response.ok) data = await response.json();
       } catch {}
+      if (active) setAutoLive(previous => nextLiveState(previous, data, Date.now()));
     };
     void checkLive();
     const interval = setInterval(checkLive, 60000);
@@ -261,8 +260,8 @@ export default function HomePage() {
 
           <div className={styles.heroSide}>
             <section className={`${styles.panel} ${styles.livePanel}`} aria-label="몽나 방송 상태">
-              <div className={styles.panelHeading}><h2>지금, 몽나는</h2><span className={`${styles.status} ${currentlyLive ? styles.onAir : ''}`}><i />{currentlyLive ? 'ON AIR' : 'OFFLINE'}</span></div>
-              {currentlyLive && liveThumb ? <a className={styles.liveThumb} href="https://play.sooplive.co.kr/pinktape8" target="_blank" rel="noopener noreferrer"><img src={liveThumb} alt="몽나 생방송 썸네일" /></a> : <div className={styles.liveMessage}><img src="/dalgu.png" alt="" /><div><strong>{currentlyLive ? '몽나가 방송 중이에요' : '다음 방송에서 만나요'}</strong><p>{currentlyLive ? '달구들과 함께하는 지금 이 순간.' : '기다리는 동안 지난 순간들을 둘러보세요.'}</p></div></div>}
+              <div className={styles.panelHeading}><h2>지금, 몽나는</h2><span className={`${styles.status} ${currentlyLive ? styles.onAir : ''}`}><i />{currentlyLive ? 'ON AIR' : liveUnknown ? '확인 불가' : 'OFFLINE'}</span></div>
+              {currentlyLive && liveThumb ? <a className={styles.liveThumb} href="https://play.sooplive.co.kr/pinktape8" target="_blank" rel="noopener noreferrer"><img src={liveThumb} alt="몽나 생방송 썸네일" /></a> : <div className={styles.liveMessage}><img src="/dalgu.png" alt="" /><div><strong>{currentlyLive ? '몽나가 방송 중이에요' : liveUnknown ? '방송 상태를 확인하지 못했어요' : '다음 방송에서 만나요'}</strong><p>{currentlyLive ? '달구들과 함께하는 지금 이 순간.' : liveUnknown ? '방송국에서 직접 확인해 주세요.' : '기다리는 동안 지난 순간들을 둘러보세요.'}</p></div></div>}
               <a className={styles.primaryLink} href="https://play.sooplive.co.kr/pinktape8" target="_blank" rel="noopener noreferrer">{currentlyLive ? '생방송 보러가기' : '몽나 방송국 가기'}<span>↗</span></a>
             </section>
 
